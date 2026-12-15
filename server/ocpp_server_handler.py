@@ -83,8 +83,45 @@ def get_redis_caches_cp():
 def clamp_setpoint(evse: EvseStatus):
     pass
 
+
+class RejectedByProxy(Exception):
+    pass
+
+
 @beartype
 class OCPPServerHandler(CallableInterface, ChargePoint):
+
+    async def get_proxy_logs(self, after=1, recent=False):
+        MAX_REQUESTS = 100
+        logs = []
+        if recent:
+            after = self._recent_log_counter
+
+        for i in range(MAX_REQUESTS):
+            result = await self.call_downstream_payload(
+                call.DataTransfer(
+                    vendor_id="LUT University",
+                    message_id="GetProxyLogs",
+                    data=str(after),
+                ),
+                suppress=False,
+            )
+
+            if result.status != "Accepted":
+                raise RejectedByProxy()
+
+            if isinstance(result.data, str):
+                new_data = json.loads(result.data)
+            else:
+                new_data = result.data
+
+            if len(new_data["logs"]) == 0:
+                break
+            logs.extend(new_data["logs"])
+            after = int(new_data["up_to"]) + 1
+        if recent:
+            self._recent_log_counter = after
+        return logs, after
 
     def is_connected_to_ocpp_upstream(self) -> bool:
         raise NotImplemented("OCPPServerHandler does not yet support upstream/downstream logic")
@@ -94,6 +131,7 @@ class OCPPServerHandler(CallableInterface, ChargePoint):
 
     def __init__(self, *vargs, **kwargs):
         super().__init__(*vargs, **kwargs)
+        self._recent_log_counter : int = 1
         self.ev_charging_needs : dict[int, NotifyEVChargingNeeds] = dict()
         self.events = []
         self.onl_task = asyncio.create_task(self.online_status_task())
@@ -216,6 +254,7 @@ class OCPPServerHandler(CallableInterface, ChargePoint):
                            page="/")
 
     async def online_status_task(self):
+        periodic_log_poll = 0
         while not self.fsm.context.shutdown:
             await asyncio.sleep(1)
             try:
@@ -225,6 +264,12 @@ class OCPPServerHandler(CallableInterface, ChargePoint):
                 self.fsm.context.online = False
             for k,v in self.fsm.context.transaction_fsms.items():
                 await v.loop()
+            periodic_log_poll += 1
+            if periodic_log_poll > 300:
+                logs, after = await self.get_proxy_logs(recent=True)
+                periodic_log_poll = 0
+                logger.info(f"Proxy logs since {after=} {logs=}")
+                
             await self.fsm.loop()
 
     @on(Action.notify_event)

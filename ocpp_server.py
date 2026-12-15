@@ -69,7 +69,7 @@ gui_info._background_tasks = background_tasks
 from websockets import Subprotocol
 
 from charge_point_fsm_enums import ChargePointFSMEvent, ChargePointFSMState
-from server.ocpp_server_handler import OCPPServerHandler, charge_points, get_redis_caches_cp
+from server.ocpp_server_handler import OCPPServerHandler, charge_points, get_redis_caches_cp, RejectedByProxy
 from server.ui import CPCard
 from server.ui.ui_screens import new_session_screen, car_not_connected_screen, car_connected_screen, \
     normal_session_screen, \
@@ -246,45 +246,25 @@ async def read_report(cp_id : ChargePointId):
 async def setpoint(cp_id : ChargePointId, value : int):
     return {"status": "retired"}
 
-@app.get("/cp/{cp_id}/proxy_logs")
-async def setpoint(cp_id : ChargePointId):
-    MAX_REQUESTS = 50
+async def _get_logs_response(cp_id : ChargePointId):
+    MAX_REQUESTS = 100
 
-    cp = charge_points.get(cp_id)
+    cp : OCPPServerHandler | None = charge_points.get(cp_id) 
     if cp is None:
         return {"status": "not found"}
 
-    after = 1
-    logs = []
-
-    for i in range(MAX_REQUESTS):
-        try:
-            result = await cp.call_downstream_payload(
-                call.DataTransfer(
-                    vendor_id="LUT University",
-                    message_id="GetProxyLogs",
-                    data=str(after),
-                ),
-                suppress=False,
-            )
-        except OCPPNotImplementedError:
-            return {"status": "not implemented by CP"}
-
-        if result.status != "Accepted":
-            return {"status": "rejected by proxy"}
-
-        if isinstance(result.data, str):
-            new_data = json.loads(result.data)
-
-        else:
-            new_data = result.data
-
-        if len(new_data["logs"]) == 0:
-            break
-        logs.extend(new_data["logs"])
-        after = int(new_data["up_to"]) + 1
+    try:
+        logs, after = await cp.get_proxy_logs()
+    except OCPPNotImplementedError:
+        return {"status": "not implemented by CP"}
+    except RejectedByProxy:
+        return {"status": "rejected by proxy"}
 
     return {"status": "ok", "logs": logs, "up_to": after - 1}
+
+@app.get("/cp/{cp_id}/proxy_logs")
+async def setpoint(cp_id : ChargePointId):
+    return await _get_logs_response(cp_id)
 
 EV_TAGS = {"IOW_LHH_": "iow_luccombe_hall_hotel",
            "D2X_DEMO_": "d2x_ga3_demo",
