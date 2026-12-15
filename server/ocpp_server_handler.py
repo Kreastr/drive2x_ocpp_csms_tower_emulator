@@ -268,8 +268,8 @@ class OCPPServerHandler(CallableInterface, ChargePoint):
             if periodic_log_poll > 300:
                 logs, after = await self.get_proxy_logs(recent=True)
                 periodic_log_poll = 0
-                logger.info(f"Proxy logs since {after=} {logs=}")
-                
+                logger.warning(f"Proxy logs since {after=} {logs=}")
+
             await self.fsm.loop()
 
     @on(Action.notify_event)
