@@ -76,7 +76,7 @@ BookingDetails --> CarNotConnected : on confirm session
 BookingDetails --> EVSESelectPage : on exit
 
 CarNotConnected --> EVSESelectPage : on exit
-CarNotConnected --> CarConnected : if car present
+CarNotConnected --> CarConnected : if car is in upkeep
 CarConnected --> CarNotConnected : if car not present
 CarConnected --> EVSESelectPage : on exit
 
@@ -114,6 +114,7 @@ class UIManagerFSMType(AFSM[UIManagerFSMState, UIManagerFSMCondition, UIManagerF
         super().__init__(*vargs, **kwargs)
 
         self.apply_to_all_conditions(UIManagerFSMCondition.if_car_present, self.if_car_present)
+        self.apply_to_all_conditions(UIManagerFSMCondition.if_car_is_in_upkeep, self.if_car_is_in_upkeep())
         self.apply_to_all_conditions(UIManagerFSMCondition.if_car_not_present, self.if_car_not_present)
         self.apply_to_all_conditions(UIManagerFSMCondition.if_session_fault, self.if_session_fault)
         self.apply_to_all_conditions(UIManagerFSMCondition.if_session_is_ready, self.if_session_is_ready)
@@ -213,6 +214,10 @@ class UIManagerFSMType(AFSM[UIManagerFSMState, UIManagerFSMCondition, UIManagerF
     def if_car_present(self, *vargs):
         ctxt : UIManagerContext = self.context
         return ctxt.evse.connector_status == "Occupied"
+
+    def if_car_is_in_upkeep(self, *vargs):
+        ctxt : UIManagerContext = self.context
+        return ctxt.tx_fsm.current_state == TxManagerFSMState.upkeep
 
     def if_car_not_present(self, *vargs):
         return not self.if_car_present(*vargs)
